@@ -198,6 +198,16 @@ void HleRuntime::dispatch_swi(uint32_t imm24, ArmCpu& cpu) {
         log_once_or_summary(key, "CriticalSection(" + std::string(e.label) + ")");
         return;
     }
+    if (key == "coredll.dll!ORD#553") { // CloseHandle
+        cpu.set_reg(0, 1);
+        log_once_or_summary(key, "CloseHandle -> 1");
+        return;
+    }
+    if (key == "coredll.dll!ORD#706") { // GetActiveWindow
+        cpu.set_reg(0, 0);
+        log_once_or_summary(key, "GetActiveWindow -> NULL");
+        return;
+    }
     if (key == "coredll.dll!ORD#555") { // CreateMutexW
         std::string mname;
         read_u16_str_to_ascii(cpu, cpu.reg(2), mname);

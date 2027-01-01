@@ -96,7 +96,7 @@ extern "C" JNIEXPORT jstring JNICALL
 Java_com_winceemu_MainActivity_nativeGetStatus(JNIEnv* env, jobject) {
     if (!g_cpu || !g_hle) return env->NewStringUTF("미초기화");
     std::ostringstream oss;
-    oss << "[ARMv4T-v0.8] PC=0x" << std::hex << g_cpu->reg(15)
+    oss << "[ARMv4T-v0.9] PC=0x" << std::hex << g_cpu->reg(15)
         << " SP=0x" << g_cpu->reg(13)
         << " executed=" << std::dec << g_cpu->executed()
         << " | " << g_hle->last_log() << "\n";

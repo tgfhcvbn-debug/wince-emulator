@@ -245,6 +245,40 @@ bool ArmCpu::step() {
         return true;
     }
 
+    // Long Multiply (UMULL / UMLAL / SMULL / SMLAL)
+    if ((insn & 0x0F8000F0u) == 0x00800090u) {
+        const bool U = (insn >> 22) & 1u; // 1 = signed (SMULL/SMLAL)
+        const bool A = (insn >> 21) & 1u; // 1 = accumulate
+        const bool S = (insn >> 20) & 1u;
+        const uint32_t rdhi = (insn >> 16) & 0xF;
+        const uint32_t rdlo = (insn >> 12) & 0xF;
+        const uint32_t rs = (insn >> 8) & 0xF;
+        const uint32_t rm = insn & 0xF;
+        uint64_t res = 0;
+        if (U) {
+            int64_t prod = static_cast<int64_t>(static_cast<int32_t>(regs_[rm])) *
+                           static_cast<int64_t>(static_cast<int32_t>(regs_[rs]));
+            if (A) {
+                uint64_t acc = (static_cast<uint64_t>(regs_[rdhi]) << 32) | regs_[rdlo];
+                prod += static_cast<int64_t>(acc);
+            }
+            res = static_cast<uint64_t>(prod);
+        } else {
+            res = static_cast<uint64_t>(regs_[rm]) * static_cast<uint64_t>(regs_[rs]);
+            if (A) {
+                res += (static_cast<uint64_t>(regs_[rdhi]) << 32) | regs_[rdlo];
+            }
+        }
+        regs_[rdlo] = static_cast<uint32_t>(res & 0xFFFFFFFFull);
+        regs_[rdhi] = static_cast<uint32_t>((res >> 32) & 0xFFFFFFFFull);
+        if (S) {
+            cpsr_ &= ~(3u << 30);
+            if (res >> 63) cpsr_ |= (1u << 31);
+            if (res == 0) cpsr_ |= (1u << 30);
+        }
+        return true;
+    }
+
     // Halfword and Signed Data Transfer (LDRH / STRH / LDRSB / LDRSH)
     if ((insn & 0x0E000090u) == 0x00000090u && ((insn >> 5) & 0x3) != 0) {
         const bool P = (insn >> 24) & 1u;
