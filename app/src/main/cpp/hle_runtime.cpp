@@ -16,7 +16,7 @@ std::string to_lower(std::string s) {
 }  // namespace
 
 HleRuntime::HleRuntime(int width, int height)
-    : width_(width), height_(height), fb_(static_cast<size_t>(width) * height, 0xFF007878) {
+    : width_(width), height_(height), fb_(static_cast<size_t>(width) * height, 0xFF787800) {
     fill_rect(0, height_ - 26, width_, 26, 0xFFC0C0C0);
     fill_rect(2, height_ - 23, 56, 20, 0xFFE0E0E0);
 }
@@ -110,11 +110,41 @@ void HleRuntime::dispatch_swi(uint32_t imm24, ArmCpu& cpu) {
         log_once_or_summary(key, "SetLastError(" + std::to_string(last_error_) + ")");
         return;
     }
-    if (key == "coredll.dll!ORD#520") { // TlsAlloc / startup probe stub
-        uint32_t slot = next_tls_++;
-        tls_slots_[slot] = 0;
-        cpu.set_reg(0, slot);
-        log_once_or_summary(key, "ORD#520 stub -> slot=" + std::to_string(slot));
+    if (key == "coredll.dll!ORD#520") { // TlsCall(p1, p2)
+        const uint32_t func = cpu.reg(0);
+        const uint32_t arg = cpu.reg(1);
+        if (func == 0) {
+            if (next_tls_ >= 64) {
+                cpu.set_reg(0, 0xFFFFFFFFu);
+                log_once_or_summary(key, "TlsCall(ALLOC) -> FULL");
+            } else {
+                uint32_t slot = next_tls_++;
+                tls_slots_[slot] = 0;
+                cpu.set_reg(0, slot);
+                log_once_or_summary(key, "TlsCall(ALLOC) -> slot=" + std::to_string(slot));
+            }
+        } else {
+            tls_slots_.erase(arg);
+            cpu.set_reg(0, 1);
+            log_once_or_summary(key, "TlsCall(FREE, " + std::to_string(arg) + ") -> 1");
+        }
+        return;
+    }
+    if (key == "coredll.dll!ORD#15") { // TlsGetValue
+        auto it = tls_slots_.find(cpu.reg(0));
+        cpu.set_reg(0, (it != tls_slots_.end()) ? it->second : 0u);
+        log_once_or_summary(key, "TlsGetValue(" + std::to_string(cpu.reg(0)) + ")");
+        return;
+    }
+    if (key == "coredll.dll!ORD#16") { // TlsSetValue
+        tls_slots_[cpu.reg(0)] = cpu.reg(1);
+        cpu.set_reg(0, 1);
+        log_once_or_summary(key, "TlsSetValue(" + std::to_string(cpu.reg(0)) + ", val)");
+        return;
+    }
+    if (key == "coredll.dll!ORD#2" || key == "coredll.dll!ORD#4" || key == "coredll.dll!ORD#5") {
+        cpu.set_reg(0, 1);
+        log_once_or_summary(key, "CriticalSection(" + std::string(e.label) + ")");
         return;
     }
     if (key == "coredll.dll!ORD#33") { // LocalAlloc (bump allocator)

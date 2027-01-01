@@ -240,9 +240,12 @@ bool ArmCpu::step() {
             case 0x0: res = op1 & op2; break;
             case 0x1: res = op1 ^ op2; break;
             case 0x2: res = op1 - op2; break;
+            case 0x3: res = op2 - op1; break;                   // RSB
             case 0x4: res = op1 + op2; break;
             case 0x8: res = op1 & op2; write_rd = false; break; // TST
+            case 0x9: res = op1 ^ op2; write_rd = false; break; // TEQ
             case 0xA: res = op1 - op2; write_rd = false; break; // CMP
+            case 0xB: res = op1 + op2; write_rd = false; break; // CMN
             case 0xC: res = op1 | op2; break;
             case 0xD: res = op2; break;
             case 0xE: res = op1 & ~op2; break;
@@ -253,6 +256,12 @@ bool ArmCpu::step() {
             update_nz(res);
             if (op == 0x2 || op == 0xA) {
                 if (op1 >= op2) cpsr_ |= (1u << 29);
+                else cpsr_ &= ~(1u << 29);
+            } else if (op == 0x3) {
+                if (op2 >= op1) cpsr_ |= (1u << 29);
+                else cpsr_ &= ~(1u << 29);
+            } else if (op == 0x4 || op == 0xB) {
+                if (static_cast<uint64_t>(op1) + op2 > 0xFFFFFFFFull) cpsr_ |= (1u << 29);
                 else cpsr_ &= ~(1u << 29);
             }
         }
