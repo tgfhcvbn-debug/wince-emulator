@@ -372,6 +372,51 @@ void HleRuntime::dispatch_swi(uint32_t imm24, ArmCpu& cpu) {
         }
         return;
     }
+    if (key == "coredll.dll!ORD#95") { // RegisterClassW
+        uint32_t wc = cpu.reg(0);
+        uint32_t cls_ptr = wc ? cpu.read32(wc + 36) : 0; // WNDCLASSW.lpszClassName
+        std::string cls;
+        read_u16_str_to_ascii(cpu, cls_ptr, cls);
+        static uint16_t atom = 0xC001u;
+        cpu.set_reg(0, atom++);
+        log_once_or_summary(key, "RegisterClassW(\"" + cls + "\") -> ATOM");
+        return;
+    }
+    if (key == "coredll.dll!ORD#878") { // GetClassInfoW
+        std::string cls;
+        read_u16_str_to_ascii(cpu, cpu.reg(1), cls);
+        cpu.set_reg(0, 0); // not registered yet -> prompts RegisterClassW
+        log_once_or_summary(key, "GetClassInfoW(\"" + cls + "\") -> 0");
+        return;
+    }
+    if (key == "coredll.dll!ORD#246") { // CreateWindowExW
+        std::string cls, title;
+        read_u16_str_to_ascii(cpu, cpu.reg(1), cls);
+        read_u16_str_to_ascii(cpu, cpu.reg(2), title);
+        cpu.set_reg(0, 0x40001001u); // valid HWND
+        log_once_or_summary(key, "CreateWindowExW(\"" + cls + "\", \"" + title + "\") -> HWND 0x40001001");
+        return;
+    }
+    if (key == "coredll.dll!ORD#264") { // DefWindowProcW
+        cpu.set_reg(0, 0);
+        log_once_or_summary(key, "DefWindowProcW");
+        return;
+    }
+    if (key == "coredll.dll!ORD#160") { // CreateDirectoryW
+        std::string dir;
+        read_u16_str_to_ascii(cpu, cpu.reg(0), dir);
+        cpu.set_reg(0, 1);
+        log_once_or_summary(key, "CreateDirectoryW(\"" + dir + "\") -> OK");
+        return;
+    }
+    if (key == "coredll.dll!ORD#167") { // FindFirstFileW
+        std::string pat;
+        read_u16_str_to_ascii(cpu, cpu.reg(0), pat);
+        last_error_ = 2; // ERROR_FILE_NOT_FOUND
+        cpu.set_reg(0, 0xFFFFFFFFu); // INVALID_HANDLE_VALUE
+        log_once_or_summary(key, "FindFirstFileW(\"" + pat + "\") -> NOT_FOUND");
+        return;
+    }
     if (key == "coredll.dll!ORD#180") { // FindClose
         cpu.set_reg(0, 1);
         log_once_or_summary(key, "FindClose -> 1");

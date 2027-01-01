@@ -96,7 +96,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         nativeInit(480, 272, seDir.absolutePath)
 
         logView = TextView(this).apply {
-            text = "v0.9 준비 완료\n순서: DLL 추가(mfcce400.dll) → EXE 열기(iNavi.exe) → 부팅 실행"
+            text = "v1.0 부팅 준비 완료\n순서: DLL 추가(mfcce400.dll) → EXE 열기(iNavi.exe) → 부팅 실행"
             setPadding(20, 12, 20, 12)
             textSize = 11f
             typeface = Typeface.MONOSPACE
