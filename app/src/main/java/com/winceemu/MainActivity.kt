@@ -2,6 +2,8 @@ package com.winceemu
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
@@ -9,6 +11,7 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -31,6 +34,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private var renderThread: Thread? = null
     private val framebuffer: Bitmap = Bitmap.createBitmap(480, 272, Bitmap.Config.ARGB_8888)
     private lateinit var logView: TextView
+    private lateinit var logScroll: ScrollView
 
     private fun queryName(uri: Uri): String {
         contentResolver.query(uri, null, null, null, null)?.use { c ->
@@ -40,26 +44,45 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         return "module.bin"
     }
 
+    private fun appendLog(msg: String) {
+        logView.text = msg
+        logScroll.post { logScroll.fullScroll(ScrollView.FOCUS_DOWN) }
+    }
+
     private val pickDll = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@registerForActivityResult
-        val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@registerForActivityResult
-        logView.text = nativeLoadModule(queryName(uri), bytes, false)
+        try {
+            val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: run { appendLog("DLL 열기 실패: 스트림 없음"); return@registerForActivityResult }
+            appendLog(nativeLoadModule(queryName(uri), bytes, false))
+        } catch (e: Exception) {
+            appendLog("DLL 오류: ${e.message}")
+        }
     }
 
     private val pickExe = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@registerForActivityResult
-        val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@registerForActivityResult
-        logView.text = nativeLoadModule(queryName(uri), bytes, true)
+        try {
+            val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: run { appendLog("EXE 열기 실패: 스트림 없음"); return@registerForActivityResult }
+            appendLog(nativeLoadModule(queryName(uri), bytes, true))
+        } catch (e: Exception) {
+            appendLog("EXE 오류: ${e.message}")
+        }
     }
 
     private fun tryAutoLoadFromSeFolder() {
-        val seDir = File(getExternalFilesDir(null), "SE")
-        val dll = File(seDir, "mfcce400.dll")
-        val exe = File(seDir, "iNavi.exe")
-        if (dll.exists() && exe.exists()) {
-            val s1 = nativeLoadModule("mfcce400.dll", dll.readBytes(), false)
-            val s2 = nativeLoadModule("iNavi.exe", exe.readBytes(), true)
-            logView.text = "자동 로드 성공\n$s1\n$s2"
+        try {
+            val seDir = File(getExternalFilesDir(null), "SE")
+            val dll = File(seDir, "mfcce400.dll")
+            val exe = File(seDir, "iNavi.exe")
+            if (dll.exists() && exe.exists()) {
+                val s1 = nativeLoadModule("mfcce400.dll", dll.readBytes(), false)
+                val s2 = nativeLoadModule("iNavi.exe", exe.readBytes(), true)
+                appendLog("자동 로드 성공\n$s1\n$s2")
+            }
+        } catch (e: Exception) {
+            appendLog("자동 로드 오류: ${e.message}")
         }
     }
 
@@ -69,8 +92,15 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         nativeInit(480, 272, seDir.absolutePath)
 
         logView = TextView(this).apply {
-            text = "SE 폴더(${seDir.absolutePath})에 mfcce400.dll/iNavi.exe를 두면 자동 로드됩니다."
-            setPadding(24, 16, 24, 16)
+            text = "v0.6 준비 완료\n순서: DLL 추가(mfcce400.dll) → EXE 열기(iNavi.exe) → 부팅 실행"
+            setPadding(20, 12, 20, 12)
+            textSize = 11f
+            typeface = Typeface.MONOSPACE
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.parseColor("#111827"))
+        }
+        logScroll = ScrollView(this).apply {
+            addView(logView)
         }
 
         tryAutoLoadFromSeFolder()
@@ -84,10 +114,10 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             setOnClickListener { pickExe.launch(arrayOf("*/*")) }
         }
         val btnRun = Button(this).apply {
-            text = "2000스텝 실행"
+            text = "부팅 실행 (50,000)"
             setOnClickListener {
-                nativeRunSteps(2000)
-                logView.text = nativeGetStatus()
+                nativeRunSteps(50000)
+                appendLog(nativeGetStatus())
             }
         }
 
@@ -95,14 +125,14 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
         setContentView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(logView)
             addView(LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 addView(btnDll)
                 addView(btnExe)
                 addView(btnRun)
             })
-            addView(surface, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+            addView(logScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.1f))
+            addView(surface, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 0.9f))
         })
     }
 

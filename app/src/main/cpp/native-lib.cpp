@@ -16,6 +16,7 @@ std::unique_ptr<wince::ArmCpu> g_cpu;
 std::unique_ptr<wince::HleRuntime> g_hle;
 std::unique_ptr<wince::MultiModuleLoader> g_loader;
 std::unique_ptr<wince::UnicornBackend> g_unicorn;
+uint32_t g_next_dll_base = 0x00900000u;
 }  // namespace
 
 extern "C" JNIEXPORT jboolean JNICALL
@@ -24,6 +25,7 @@ Java_com_winceemu_MainActivity_nativeInit(JNIEnv* env, jobject, jint width, jint
     g_hle = std::make_unique<wince::HleRuntime>(width, height);
     g_loader = std::make_unique<wince::MultiModuleLoader>();
     g_unicorn = std::make_unique<wince::UnicornBackend>();
+    g_next_dll_base = 0x00900000u;
 
     if (jStorageRoot) {
         const char* s = env->GetStringUTFChars(jStorageRoot, nullptr);
@@ -52,7 +54,9 @@ Java_com_winceemu_MainActivity_nativeLoadModule(JNIEnv* env, jobject, jstring jn
     std::vector<uint8_t> buf(static_cast<size_t>(len));
     env->GetByteArrayRegion(data, 0, len, reinterpret_cast<jbyte*>(buf.data()));
 
-    uint32_t force_base = isMainExe ? 0x00010000u : 0x00900000u;
+    uint32_t force_base = isMainExe ? 0x00010000u : g_next_dll_base;
+    if (!isMainExe) g_next_dll_base += 0x00200000u;
+
     auto mod = g_loader->load_pe32(name, buf.data(), buf.size(), force_base, *g_cpu, *g_hle);
     if (!mod.valid) {
         return env->NewStringUTF(("로드 실패: " + mod.error).c_str());
@@ -92,10 +96,14 @@ extern "C" JNIEXPORT jstring JNICALL
 Java_com_winceemu_MainActivity_nativeGetStatus(JNIEnv* env, jobject) {
     if (!g_cpu || !g_hle) return env->NewStringUTF("미초기화");
     std::ostringstream oss;
-    oss << (g_unicorn && g_unicorn->available() ? "[Unicorn] " : "[ARM-Interp] ")
-        << "PC=0x" << std::hex << g_cpu->reg(15)
+    oss << "[ARMv4T-v0.6] PC=0x" << std::hex << g_cpu->reg(15)
         << " SP=0x" << g_cpu->reg(13)
         << " executed=" << std::dec << g_cpu->executed()
-        << " | " << g_hle->last_log();
+        << " | " << g_hle->last_log() << "\n";
+    const auto& logs = g_hle->logs();
+    const size_t start = logs.size() > 60 ? logs.size() - 60 : 0;
+    for (size_t i = start; i < logs.size(); ++i) {
+        oss << "  " << logs[i] << "\n";
+    }
     return env->NewStringUTF(oss.str().c_str());
 }

@@ -68,6 +68,11 @@ void HleRuntime::install_trampolines(ArmCpu& cpu) {
     }
     cpu.write32(0x7000FFF0u, 0xEF00FFFFu);
     cpu.write32(0x7000FFF4u, 0xE12FFF1Eu);
+    // WinCE kernel API trap region (0xF0000000 - 0xF0010000)
+    cpu.map_region(0xF0000000u, 0x00010000u);
+    for (uint32_t off = 0; off < 0x00010000u; off += 4) {
+        cpu.write32(0xF0000000u + off, 0xE12FFF1Eu); // safe BX LR stub
+    }
 }
 
 uint32_t HleRuntime::lookup_trampoline(const std::string& dll, bool by_ordinal, uint16_t ord, const std::string& name) const {
@@ -113,7 +118,7 @@ void HleRuntime::dispatch_swi(uint32_t imm24, ArmCpu& cpu) {
     if (key == "coredll.dll!ORD#520") { // TlsCall(p1, p2)
         const uint32_t func = cpu.reg(0);
         const uint32_t arg = cpu.reg(1);
-        if (func == 0) {
+        if (func == 0) { // TLS_FUNCALLOC
             if (next_tls_ >= 64) {
                 cpu.set_reg(0, 0xFFFFFFFFu);
                 log_once_or_summary(key, "TlsCall(ALLOC) -> FULL");
@@ -123,7 +128,7 @@ void HleRuntime::dispatch_swi(uint32_t imm24, ArmCpu& cpu) {
                 cpu.set_reg(0, slot);
                 log_once_or_summary(key, "TlsCall(ALLOC) -> slot=" + std::to_string(slot));
             }
-        } else {
+        } else { // TLS_FUNCFREE
             tls_slots_.erase(arg);
             cpu.set_reg(0, 1);
             log_once_or_summary(key, "TlsCall(FREE, " + std::to_string(arg) + ") -> 1");
@@ -132,7 +137,8 @@ void HleRuntime::dispatch_swi(uint32_t imm24, ArmCpu& cpu) {
     }
     if (key == "coredll.dll!ORD#15") { // TlsGetValue
         auto it = tls_slots_.find(cpu.reg(0));
-        cpu.set_reg(0, (it != tls_slots_.end()) ? it->second : 0u);
+        uint32_t v = (it != tls_slots_.end()) ? it->second : 0u;
+        cpu.set_reg(0, v);
         log_once_or_summary(key, "TlsGetValue(" + std::to_string(cpu.reg(0)) + ")");
         return;
     }
@@ -143,6 +149,7 @@ void HleRuntime::dispatch_swi(uint32_t imm24, ArmCpu& cpu) {
         return;
     }
     if (key == "coredll.dll!ORD#2" || key == "coredll.dll!ORD#4" || key == "coredll.dll!ORD#5") {
+        // InitializeCriticalSection / EnterCriticalSection / LeaveCriticalSection (single-threaded no-op)
         cpu.set_reg(0, 1);
         log_once_or_summary(key, "CriticalSection(" + std::string(e.label) + ")");
         return;
