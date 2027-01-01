@@ -41,6 +41,7 @@ private:
     uint32_t next_tls_ = 1u;
     uint32_t last_error_ = 0u;
     std::map<uint32_t, uint32_t> tls_slots_;
+    std::map<uint32_t, uint32_t> heap_sizes_;
     std::map<std::string, uint64_t> call_counts_;
     std::vector<uint32_t> fb_;
     std::vector<std::string> logs_;

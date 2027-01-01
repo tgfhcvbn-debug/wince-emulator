@@ -2,6 +2,9 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstring>
+#include <sstream>
+#include <vector>
 
 #include "generated_imports.h"
 
@@ -13,10 +16,35 @@ std::string to_lower(std::string s) {
     return s;
 }
 
+uint32_t read_u16_str_to_ascii(const ArmCpu& cpu, uint32_t addr, std::string& out, size_t max_chars = 128) {
+    out.clear();
+    if (!addr) return 0;
+    size_t i = 0;
+    for (; i < max_chars; ++i) {
+        uint16_t ch = static_cast<uint16_t>(cpu.read8(addr + static_cast<uint32_t>(i * 2)) |
+                                            (cpu.read8(addr + static_cast<uint32_t>(i * 2 + 1)) << 8));
+        if (ch == 0) break;
+        out.push_back(ch < 128 ? static_cast<char>(ch) : '?');
+    }
+    return static_cast<uint32_t>(i);
+}
+
+void write_ascii_to_u16(ArmCpu& cpu, uint32_t addr, const std::string& s, uint32_t max_chars) {
+    if (!addr || max_chars == 0) return;
+    size_t n = std::min<size_t>(s.size(), max_chars - 1);
+    for (size_t i = 0; i < n; ++i) {
+        cpu.write8(addr + static_cast<uint32_t>(i * 2), static_cast<uint8_t>(s[i]));
+        cpu.write8(addr + static_cast<uint32_t>(i * 2 + 1), 0);
+    }
+    cpu.write8(addr + static_cast<uint32_t>(n * 2), 0);
+    cpu.write8(addr + static_cast<uint32_t>(n * 2 + 1), 0);
+}
+
 }  // namespace
 
 HleRuntime::HleRuntime(int width, int height)
     : width_(width), height_(height), fb_(static_cast<size_t>(width) * height, 0xFF787800) {
+    // Note: 0xFF787800 renders as Windows CE teal (#007878) on Android little-endian ARGB_8888.
     fill_rect(0, height_ - 26, width_, 26, 0xFFC0C0C0);
     fill_rect(2, height_ - 23, 56, 20, 0xFFE0E0E0);
 }
@@ -104,7 +132,20 @@ void HleRuntime::dispatch_swi(uint32_t imm24, ArmCpu& cpu) {
     const auto& e = kSystemImports[imm24];
     const std::string key = std::string(e.dll) + "!" + e.label;
 
-    // Minimal startup stubs (safe return values)
+    auto bump_alloc = [&](uint32_t raw_size, bool zero_init) -> uint32_t {
+        uint32_t size = (raw_size + 15u) & ~15u;
+        if (size == 0) size = 16u;
+        if (next_heap_ + size > heap_limit_) return 0u;
+        uint32_t ptr = next_heap_;
+        next_heap_ += size;
+        if (zero_init) {
+            for (uint32_t i = 0; i < size; ++i) cpu.write8(ptr + i, 0);
+        }
+        heap_sizes_[ptr] = raw_size;
+        return ptr;
+    };
+
+    // --- Last Error ---
     if (key == "coredll.dll!ORD#516") { // GetLastError
         cpu.set_reg(0, last_error_);
         log_once_or_summary(key, "GetLastError -> " + std::to_string(last_error_));
@@ -115,10 +156,12 @@ void HleRuntime::dispatch_swi(uint32_t imm24, ArmCpu& cpu) {
         log_once_or_summary(key, "SetLastError(" + std::to_string(last_error_) + ")");
         return;
     }
+
+    // --- TLS ---
     if (key == "coredll.dll!ORD#520") { // TlsCall(p1, p2)
         const uint32_t func = cpu.reg(0);
         const uint32_t arg = cpu.reg(1);
-        if (func == 0) { // TLS_FUNCALLOC
+        if (func == 0) {
             if (next_tls_ >= 64) {
                 cpu.set_reg(0, 0xFFFFFFFFu);
                 log_once_or_summary(key, "TlsCall(ALLOC) -> FULL");
@@ -128,7 +171,7 @@ void HleRuntime::dispatch_swi(uint32_t imm24, ArmCpu& cpu) {
                 cpu.set_reg(0, slot);
                 log_once_or_summary(key, "TlsCall(ALLOC) -> slot=" + std::to_string(slot));
             }
-        } else { // TLS_FUNCFREE
+        } else {
             tls_slots_.erase(arg);
             cpu.set_reg(0, 1);
             log_once_or_summary(key, "TlsCall(FREE, " + std::to_string(arg) + ") -> 1");
@@ -137,32 +180,169 @@ void HleRuntime::dispatch_swi(uint32_t imm24, ArmCpu& cpu) {
     }
     if (key == "coredll.dll!ORD#15") { // TlsGetValue
         auto it = tls_slots_.find(cpu.reg(0));
-        uint32_t v = (it != tls_slots_.end()) ? it->second : 0u;
-        cpu.set_reg(0, v);
-        log_once_or_summary(key, "TlsGetValue(" + std::to_string(cpu.reg(0)) + ")");
+        cpu.set_reg(0, (it != tls_slots_.end()) ? it->second : 0u);
+        log_once_or_summary(key, "TlsGetValue -> 0x" + std::to_string(cpu.reg(0)));
         return;
     }
     if (key == "coredll.dll!ORD#16") { // TlsSetValue
         tls_slots_[cpu.reg(0)] = cpu.reg(1);
         cpu.set_reg(0, 1);
-        log_once_or_summary(key, "TlsSetValue(" + std::to_string(cpu.reg(0)) + ", val)");
+        log_once_or_summary(key, "TlsSetValue");
         return;
     }
+
+    // --- CriticalSection / Sync ---
     if (key == "coredll.dll!ORD#2" || key == "coredll.dll!ORD#4" || key == "coredll.dll!ORD#5") {
-        // InitializeCriticalSection / EnterCriticalSection / LeaveCriticalSection (single-threaded no-op)
         cpu.set_reg(0, 1);
         log_once_or_summary(key, "CriticalSection(" + std::string(e.label) + ")");
         return;
     }
-    if (key == "coredll.dll!ORD#33") { // LocalAlloc (bump allocator)
-        uint32_t size = (cpu.reg(1) + 15u) & ~15u;
-        if (next_heap_ + size <= heap_limit_) {
-            uint32_t ptr = next_heap_;
-            next_heap_ += size;
-            cpu.set_reg(0, ptr);
-            log_once_or_summary(key, "LocalAlloc(" + std::to_string(size) + ") -> 0x" + std::to_string(ptr));
-            return;
+    if (key == "coredll.dll!ORD#555") { // CreateMutexW
+        std::string mname;
+        read_u16_str_to_ascii(cpu, cpu.reg(2), mname);
+        last_error_ = 0; // not already exists
+        cpu.set_reg(0, 0x10001001u); // fake valid handle
+        log_once_or_summary(key, "CreateMutexW(\"" + mname + "\") -> 0x10001001");
+        return;
+    }
+
+    // --- Heap / Memory ---
+    if (key == "coredll.dll!ORD#44") { // HeapCreate
+        cpu.set_reg(0, 0x02000000u);
+        log_once_or_summary(key, "HeapCreate -> 0x02000000");
+        return;
+    }
+    if (key == "coredll.dll!ORD#45") { // HeapDestroy
+        cpu.set_reg(0, 1);
+        log_once_or_summary(key, "HeapDestroy -> 1");
+        return;
+    }
+    if (key == "coredll.dll!ORD#46") { // HeapAlloc(hHeap, dwFlags, dwBytes)
+        uint32_t sz = cpu.reg(2);
+        uint32_t ptr = bump_alloc(sz, (cpu.reg(1) & 0x8u) != 0);
+        cpu.set_reg(0, ptr);
+        log_once_or_summary(key, "HeapAlloc(" + std::to_string(sz) + ") -> 0x" + std::to_string(ptr));
+        return;
+    }
+    if (key == "coredll.dll!ORD#49") { // HeapFree
+        cpu.set_reg(0, 1);
+        log_once_or_summary(key, "HeapFree -> 1");
+        return;
+    }
+    if (key == "coredll.dll!ORD#50") { // GetProcessHeap
+        cpu.set_reg(0, 0x02000000u);
+        log_once_or_summary(key, "GetProcessHeap -> 0x02000000");
+        return;
+    }
+    if (key == "coredll.dll!ORD#33") { // LocalAlloc(flags, size)
+        uint32_t flags = cpu.reg(0);
+        uint32_t sz = cpu.reg(1);
+        uint32_t ptr = bump_alloc(sz, (flags & 0x40u) != 0);
+        cpu.set_reg(0, ptr);
+        log_once_or_summary(key, "LocalAlloc(" + std::to_string(sz) + ") -> 0x" + std::to_string(ptr));
+        return;
+    }
+    if (key == "coredll.dll!ORD#34") { // LocalReAlloc(hMem, uBytes, uFlags)
+        uint32_t old_ptr = cpu.reg(0);
+        uint32_t new_sz = cpu.reg(1);
+        uint32_t new_ptr = bump_alloc(new_sz, (cpu.reg(2) & 0x40u) != 0);
+        if (old_ptr && new_ptr) {
+            uint32_t copy_sz = std::min(heap_sizes_[old_ptr], new_sz);
+            for (uint32_t i = 0; i < copy_sz; ++i) cpu.write8(new_ptr + i, cpu.read8(old_ptr + i));
         }
+        cpu.set_reg(0, new_ptr);
+        log_once_or_summary(key, "LocalReAlloc(" + std::to_string(new_sz) + ") -> 0x" + std::to_string(new_ptr));
+        return;
+    }
+    if (key == "coredll.dll!ORD#35") { // LocalSize
+        auto it = heap_sizes_.find(cpu.reg(0));
+        cpu.set_reg(0, (it != heap_sizes_.end()) ? it->second : 0u);
+        log_once_or_summary(key, "LocalSize -> " + std::to_string(cpu.reg(0)));
+        return;
+    }
+    if (key == "coredll.dll!ORD#36" || key == "coredll.dll!ORD#1018") { // LocalFree / free
+        cpu.set_reg(0, 0);
+        log_once_or_summary(key, std::string(key == "coredll.dll!ORD#36" ? "LocalFree" : "free"));
+        return;
+    }
+    if (key == "coredll.dll!ORD#1041") { // malloc(size)
+        uint32_t sz = cpu.reg(0);
+        uint32_t ptr = bump_alloc(sz, true);
+        cpu.set_reg(0, ptr);
+        log_once_or_summary(key, "malloc(" + std::to_string(sz) + ") -> 0x" + std::to_string(ptr));
+        return;
+    }
+    if (key == "coredll.dll!ORD#1047") { // memset(dst, val, n)
+        uint32_t dst = cpu.reg(0);
+        uint8_t val = static_cast<uint8_t>(cpu.reg(1) & 0xFFu);
+        uint32_t n = std::min<uint32_t>(cpu.reg(2), 1024u * 1024u);
+        for (uint32_t i = 0; i < n; ++i) cpu.write8(dst + i, val);
+        cpu.set_reg(0, dst);
+        log_once_or_summary(key, "memset(n=" + std::to_string(n) + ")");
+        return;
+    }
+    if (key == "coredll.dll!ORD#1044" || key == "coredll.dll!ORD#1046") { // memcpy / memmove
+        uint32_t dst = cpu.reg(0);
+        uint32_t src = cpu.reg(1);
+        uint32_t n = std::min<uint32_t>(cpu.reg(2), 1024u * 1024u);
+        std::vector<uint8_t> tmp(n);
+        for (uint32_t i = 0; i < n; ++i) tmp[i] = cpu.read8(src + i);
+        for (uint32_t i = 0; i < n; ++i) cpu.write8(dst + i, tmp[i]);
+        cpu.set_reg(0, dst);
+        log_once_or_summary(key, "memcpy/move(n=" + std::to_string(n) + ")");
+        return;
+    }
+    if (key == "coredll.dll!ORD#1043") { // memcmp
+        uint32_t a = cpu.reg(0), b = cpu.reg(1), n = std::min<uint32_t>(cpu.reg(2), 65536u);
+        int cmp = 0;
+        for (uint32_t i = 0; i < n; ++i) {
+            uint8_t ca = cpu.read8(a + i), cb = cpu.read8(b + i);
+            if (ca != cb) { cmp = (ca < cb) ? -1 : 1; break; }
+        }
+        cpu.set_reg(0, static_cast<uint32_t>(cmp));
+        log_once_or_summary(key, "memcmp -> " + std::to_string(cmp));
+        return;
+    }
+
+    // --- Module / Window / Registry ---
+    if (key == "coredll.dll!ORD#537") { // GetModuleFileNameW(hMod, lpFile, nSize)
+        std::string path = "\\StorageCard\\iNavi.exe";
+        uint32_t max_chars = cpu.reg(2);
+        write_ascii_to_u16(cpu, cpu.reg(1), path, max_chars);
+        uint32_t len = static_cast<uint32_t>(std::min<size_t>(path.size(), max_chars > 0 ? max_chars - 1 : 0));
+        cpu.set_reg(0, len);
+        log_once_or_summary(key, "GetModuleFileNameW -> " + path);
+        return;
+    }
+    if (key == "coredll.dll!ORD#286") { // FindWindowW(lpClass, lpWindow)
+        std::string cls, win;
+        read_u16_str_to_ascii(cpu, cpu.reg(0), cls);
+        read_u16_str_to_ascii(cpu, cpu.reg(1), win);
+        cpu.set_reg(0, 0); // not already running
+        log_once_or_summary(key, "FindWindowW(\"" + cls + "\", \"" + win + "\") -> NULL");
+        return;
+    }
+    if (key == "coredll.dll!ORD#461") { // RegOpenKeyExW
+        std::string sub;
+        read_u16_str_to_ascii(cpu, cpu.reg(1), sub);
+        cpu.set_reg(0, 2); // ERROR_FILE_NOT_FOUND
+        log_once_or_summary(key, "RegOpenKeyExW(\"" + sub + "\") -> NOT_FOUND");
+        return;
+    }
+    if (key == "coredll.dll!ORD#463") { // RegQueryValueExW
+        cpu.set_reg(0, 2); // ERROR_FILE_NOT_FOUND
+        log_once_or_summary(key, "RegQueryValueExW -> NOT_FOUND");
+        return;
+    }
+    if (key == "coredll.dll!ORD#455") { // RegCloseKey
+        cpu.set_reg(0, 0); // ERROR_SUCCESS
+        log_once_or_summary(key, "RegCloseKey -> SUCCESS");
+        return;
+    }
+    if (key == "winsock.dll!WSAStartup") {
+        cpu.set_reg(0, 0); // success
+        log_once_or_summary(key, "WSAStartup -> 0 (OK)");
+        return;
     }
 
     cpu.set_reg(0, 0);

@@ -92,7 +92,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         nativeInit(480, 272, seDir.absolutePath)
 
         logView = TextView(this).apply {
-            text = "v0.6 준비 완료\n순서: DLL 추가(mfcce400.dll) → EXE 열기(iNavi.exe) → 부팅 실행"
+            text = "v0.7 준비 완료\n순서: DLL 추가(mfcce400.dll) → EXE 열기(iNavi.exe) → 부팅 실행"
             setPadding(20, 12, 20, 12)
             textSize = 11f
             typeface = Typeface.MONOSPACE
@@ -114,9 +114,9 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             setOnClickListener { pickExe.launch(arrayOf("*/*")) }
         }
         val btnRun = Button(this).apply {
-            text = "부팅 실행 (50,000)"
+            text = "부팅 실행 (500,000)"
             setOnClickListener {
-                nativeRunSteps(50000)
+                nativeRunSteps(500000)
                 appendLog(nativeGetStatus())
             }
         }
