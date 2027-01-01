@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <cstring>
 #include <sstream>
 #include <vector>
@@ -337,6 +338,58 @@ void HleRuntime::dispatch_swi(uint32_t imm24, ArmCpu& cpu) {
     if (key == "coredll.dll!ORD#455") { // RegCloseKey
         cpu.set_reg(0, 0); // ERROR_SUCCESS
         log_once_or_summary(key, "RegCloseKey -> SUCCESS");
+        return;
+    }
+    // --- Verified v0.8 File / Window / Message APIs ---
+    if (key == "coredll.dll!ORD#3") { // DeleteCriticalSection
+        cpu.set_reg(0, 1);
+        log_once_or_summary(key, "DeleteCriticalSection");
+        return;
+    }
+    if (key == "coredll.dll!ORD#168") { // CreateFileW
+        std::string wpath;
+        read_u16_str_to_ascii(cpu, cpu.reg(0), wpath);
+        std::string mapped = map_wince_path(wpath);
+        FILE* fp = std::fopen(mapped.c_str(), "rb");
+        if (fp) {
+            std::fclose(fp);
+            cpu.set_reg(0, 0x30001001u); // found on disk
+            log_once_or_summary(key, "CreateFileW(\"" + wpath + "\") -> OK");
+        } else {
+            last_error_ = 2; // ERROR_FILE_NOT_FOUND
+            cpu.set_reg(0, 0xFFFFFFFFu); // INVALID_HANDLE_VALUE
+            log_once_or_summary(key, "CreateFileW(\"" + wpath + "\") -> NOT_FOUND");
+        }
+        return;
+    }
+    if (key == "coredll.dll!ORD#180") { // FindClose
+        cpu.set_reg(0, 1);
+        log_once_or_summary(key, "FindClose -> 1");
+        return;
+    }
+    if (key == "coredll.dll!ORD#266") { // ShowWindow
+        cpu.set_reg(0, 1);
+        log_once_or_summary(key, "ShowWindow(hwnd=0x" + std::to_string(cpu.reg(0)) + ", cmd=" + std::to_string(cpu.reg(1)) + ")");
+        return;
+    }
+    if (key == "coredll.dll!ORD#728") { // LoadIconW
+        cpu.set_reg(0, 0x20001001u);
+        log_once_or_summary(key, "LoadIconW -> 0x20001001");
+        return;
+    }
+    if (key == "coredll.dll!ORD#859") { // DispatchMessageW
+        cpu.set_reg(0, 0);
+        log_once_or_summary(key, "DispatchMessageW");
+        return;
+    }
+    if (key == "coredll.dll!ORD#861") { // GetMessageW
+        cpu.set_reg(0, 0);
+        log_once_or_summary(key, "GetMessageW -> 0 (queue empty)");
+        return;
+    }
+    if (key == "coredll.dll!ORD#864") { // PeekMessageW
+        cpu.set_reg(0, 0);
+        log_once_or_summary(key, "PeekMessageW -> 0 (no msg)");
         return;
     }
     if (key == "winsock.dll!WSAStartup") {

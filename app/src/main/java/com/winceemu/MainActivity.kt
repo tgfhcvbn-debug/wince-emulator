@@ -3,7 +3,11 @@ package com.winceemu
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.graphics.Typeface
+import android.widget.Toast
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
@@ -92,7 +96,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         nativeInit(480, 272, seDir.absolutePath)
 
         logView = TextView(this).apply {
-            text = "v0.7 준비 완료\n순서: DLL 추가(mfcce400.dll) → EXE 열기(iNavi.exe) → 부팅 실행"
+            text = "v0.8 준비 완료\n순서: DLL 추가(mfcce400.dll) → EXE 열기(iNavi.exe) → 부팅 실행"
             setPadding(20, 12, 20, 12)
             textSize = 11f
             typeface = Typeface.MONOSPACE
@@ -114,10 +118,18 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             setOnClickListener { pickExe.launch(arrayOf("*/*")) }
         }
         val btnRun = Button(this).apply {
-            text = "부팅 실행 (500,000)"
+            text = "실행 (500k)"
             setOnClickListener {
                 nativeRunSteps(500000)
                 appendLog(nativeGetStatus())
+            }
+        }
+        val btnCopy = Button(this).apply {
+            text = "로그 복사"
+            setOnClickListener {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("iNaviEmuLog", logView.text))
+                Toast.makeText(this@MainActivity, "로그 복사됨", Toast.LENGTH_SHORT).show()
             }
         }
 
@@ -130,6 +142,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 addView(btnDll)
                 addView(btnExe)
                 addView(btnRun)
+                addView(btnCopy)
             })
             addView(logScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.1f))
             addView(surface, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 0.9f))
